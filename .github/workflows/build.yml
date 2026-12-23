@@ -5,8 +5,8 @@ on:
       desktop:
         description: Desktop
         type: choice
-        options: [cinnamon, xfce]
-        default: cinnamon
+        options: [lxqt, xfce, cinnamon]
+        default: lxqt
 jobs:
   build:
     runs-on: ubuntu-24.04
