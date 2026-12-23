@@ -3,7 +3,7 @@
 # Run on Ubuntu 24.04 (x86_64):  sudo ./build.sh
 set -euo pipefail
 
-DESKTOP="${DESKTOP:-cinnamon}"          # cinnamon or xfce
+DESKTOP="${DESKTOP:-lxqt}"              # lxqt (lightest), xfce or cinnamon
 SUITE=noble
 MIRROR="${MIRROR:-http://archive.ubuntu.com/ubuntu}"
 NAME="Keepsake Linux"
@@ -15,7 +15,7 @@ readonly ISO=/var/tmp/keepsake-build/iso
 MOZ_FPR=35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
 
 [[ $EUID -eq 0 ]] || { echo "Run with sudo." >&2; exit 1; }
-[[ $DESKTOP == cinnamon || $DESKTOP == xfce ]] || { echo "DESKTOP must be cinnamon or xfce" >&2; exit 1; }
+[[ $DESKTOP =~ ^(lxqt|xfce|cinnamon)$ ]] || { echo "DESKTOP must be lxqt, xfce or cinnamon" >&2; exit 1; }
 
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y debootstrap squashfs-tools xorriso \
@@ -109,14 +109,44 @@ EOS
 apt_install linux-generic-hwe-24.04 linux-firmware
 
 case $DESKTOP in
+  lxqt)     apt_install lxqt-core openbox lightdm lightdm-gtk-greeter network-manager-gnome ;;
   cinnamon) apt_install cinnamon nemo gnome-terminal lightdm slick-greeter ;;
   xfce)     apt_install xfce4 xfce4-goodies lightdm lightdm-gtk-greeter network-manager-gnome ;;
 esac
 
-apt_install xorg network-manager netplan.io sudo pipewire-audio pavucontrol \
-  bluez blueman cups system-config-printer firefox synaptic flatpak \
-  gnome-disk-utility gparted file-roller evince eog mousepad vlc \
+apt_install xorg network-manager netplan.io sudo pipewire-audio pavucontrol-qt \
+  bluez blueman firefox synaptic flatpak gparted kitty zram-tools \
   fonts-noto-core fonts-noto-color-emoji plymouth-theme-spinner nano curl
+
+if [[ $DESKTOP == lxqt ]]; then
+  apt_install featherpad qpdfview lximage-qt lxqt-archiver mpv
+else
+  apt_install cups system-config-printer gnome-disk-utility file-roller evince eog mousepad vlc
+fi
+
+# i3, offered as a second session on the login screen
+apt_install i3 suckless-tools
+
+# fastfetch from its official GitHub release (not reliably in Ubuntu 24.04)
+curl -fsSL https://github.com/fastfetch-cli/fastfetch/releases/latest/download/fastfetch-linux-amd64.deb \
+  -o "$ROOT/var/tmp/fastfetch.deb"
+apt_install /var/tmp/fastfetch.deb
+rm -f /var/tmp/keepsake-build/root/var/tmp/fastfetch.deb
+
+# kitty as the default terminal
+in_root update-alternatives --set x-terminal-emulator /usr/bin/kitty
+echo 'TERMINAL=kitty' >> "$ROOT/etc/environment"
+while read -r f; do
+  sed -i 's/qterminal/kitty/g' "$f"
+done < <(grep -rl qterminal "$ROOT/etc/xdg" "$ROOT/usr/share/lxqt" --include='*.conf' 2>/dev/null || true)
+if [[ $DESKTOP == xfce ]]; then
+  mkdir -p "$ROOT/etc/xdg/xfce4"
+  echo 'TerminalEmulator=kitty' >> "$ROOT/etc/xdg/xfce4/helpers.rc"
+fi
+
+# Boot into the chosen desktop even though i3 is also installed
+mkdir -p "$ROOT/etc/lightdm/lightdm.conf.d"
+printf '[Seat:*]\nuser-session=%s\n' "$DESKTOP" > "$ROOT/etc/lightdm/lightdm.conf.d/50-keepsake.conf"
 
 in_root flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
@@ -128,10 +158,10 @@ if [[ $DESKTOP == cinnamon ]]; then
   apt_install dconf-cli
   mkdir -p "$ROOT/etc/dconf/profile" "$ROOT/etc/dconf/db/local.d"
   printf 'user-db:user\nsystem-db:local\n' > "$ROOT/etc/dconf/profile/user"
-  printf '[org/cinnamon/desktop/screensaver]\nlock-enabled=false\n' > "$ROOT/etc/dconf/db/local.d/00-keepsake"
+  printf '[org/cinnamon/desktop/screensaver]\nlock-enabled=false\n\n[org/cinnamon/desktop/default-applications/terminal]\nexec='"'"'kitty'"'"'\n' > "$ROOT/etc/dconf/db/local.d/00-keepsake"
   in_root dconf update
 else
-  in_root apt-get purge -y xfce4-screensaver || true
+  in_root apt-get purge -y xfce4-screensaver xscreensaver light-locker
 fi
 
 # A live USB boots the kernel stored in the ISO, so apt kernel updates would only waste space
